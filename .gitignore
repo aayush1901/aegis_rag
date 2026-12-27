@@ -1,0 +1,25 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# JS / Node
+node_modules/
+dist/
+coverage/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# C++ builds
+native/core-cpp/build/
+*.o
+*.so
+*.dylib
+*.exe
+
+# Benchmarks & OS
+.DS_Store
