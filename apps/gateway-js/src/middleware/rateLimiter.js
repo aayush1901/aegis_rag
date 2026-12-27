@@ -1,4 +1,4 @@
-const { createUpstashStore } = require("../stores/redisStore");
+const { createUpstashStore } = require("../store/redisStore");
 
 const buckets = new Map();
 
@@ -35,6 +35,7 @@ function createRateLimiter({
         return next();
       }
     } catch (err) {
+      console.error("[rateLimiter] upstash failed, using memory fallback:", err.message);
       if (failClosed) {
         return res.status(503).json({ error: "rate_limiter_unavailable" });
       }
