@@ -1,4 +1,6 @@
-function createQueryController({ workerPool }) {
+const { createRagClient } = require("../services/ragClient");
+
+function createQueryController({ workerPool, ragClient = createRagClient() }) {
   return async function handleQuery(req, res) {
     let body = "";
     req.on("data", (chunk) => {
@@ -16,7 +18,6 @@ function createQueryController({ workerPool }) {
       try {
         const workerResult = await workerPool.run(parsed);
 
-        // Hard block if raw secrets were detected in input query
         if (workerResult.secretHits > 0) {
           return res.status(403).json({
             status: "blocked_secret_detected",
@@ -29,32 +30,30 @@ function createQueryController({ workerPool }) {
           });
         }
 
-        // Quarantine + downstream untrusted flag on prompt-injection signal
-        if (workerResult.flaggedInjection) {
-          return res.status(202).json({
-            status: "quarantined_untrusted",
-            forwardToRag: true,
-            securityContext: {
-              untrusted: true,
-              quarantined: true,
-              toolsAllowed: false,
-            },
-            workerResult,
-          });
-        }
+        const securityContext = workerResult.flaggedInjection
+          ? { untrusted: true, quarantined: true, toolsAllowed: false }
+          : { untrusted: false, quarantined: false, toolsAllowed: true };
 
-        return res.status(200).json({
-          status: "allowed",
+        const httpStatus = workerResult.flaggedInjection ? 202 : 200;
+        const statusLabel = workerResult.flaggedInjection
+          ? "quarantined_untrusted"
+          : "allowed";
+
+        const agentResponse = await ragClient.askAgent({
+          query: workerResult.sanitizedQuery,
+          securityContext,
+          requestedTool: parsed.requestedTool || null,
+        });
+
+        return res.status(httpStatus).json({
+          status: statusLabel,
           forwardToRag: true,
-          securityContext: {
-            untrusted: false,
-            quarantined: false,
-            toolsAllowed: true,
-          },
+          securityContext,
           workerResult,
+          agentResponse,
         });
       } catch (err) {
-        return res.status(500).json({ error: "worker_failed", detail: err.message });
+        return res.status(502).json({ error: "downstream_rag_failed", detail: err.message });
       }
     });
   };
