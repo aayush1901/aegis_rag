@@ -1,15 +1,44 @@
+const { createUpstashStore } = require("../stores/redisStore");
+
 const buckets = new Map();
 
 function createRateLimiter({
   windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
   maxRequests = Number(process.env.RATE_LIMIT_MAX_REQUESTS || 60),
+  store = createUpstashStore(),
+  failClosed = false,
 } = {}) {
-  return function rateLimiter(req, res, next) {
+  return async function rateLimiter(req, res, next) {
     const key =
       req.headers["x-api-key"] ||
       req.ip ||
       req.socket?.remoteAddress ||
       "anonymous";
+
+    try {
+      if (store.enabled) {
+        const { count, resetInMs } = await store.hitRateLimit(key, windowMs);
+        const remaining = Math.max(maxRequests - count, 0);
+
+        res.setHeader("X-RateLimit-Limit", String(maxRequests));
+        res.setHeader("X-RateLimit-Remaining", String(remaining));
+
+        if (count > maxRequests) {
+          const retryAfterSec = Math.max(Math.ceil(resetInMs / 1000), 1);
+          res.setHeader("Retry-After", String(retryAfterSec));
+          return res.status(429).json({
+            error: "rate_limit_exceeded",
+            source: "upstash",
+            retryAfterSec,
+          });
+        }
+        return next();
+      }
+    } catch (err) {
+      if (failClosed) {
+        return res.status(503).json({ error: "rate_limiter_unavailable" });
+      }
+    }
 
     const now = Date.now();
     const current = buckets.get(key);
@@ -28,6 +57,7 @@ function createRateLimiter({
       res.setHeader("X-RateLimit-Remaining", "0");
       return res.status(429).json({
         error: "rate_limit_exceeded",
+        source: "memory-fallback",
         retryAfterSec,
       });
     }
